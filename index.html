@@ -784,21 +784,27 @@ function signInScreen(msg){gate(`<p class="eyebrow" style="color:var(--mut)">Edu
  $('#gin').onclick=()=>Store.signIn().catch(e=>signInScreen('Sign-in did not finish: '+(e.code||e.message)))}
 function firstRun(u){gate(`<h1>Set up EduBrisk Support</h1><p class="mut" style="font-weight:700;margin:10px 0 16px">The database is empty. Upload the seed file (<b>EduBrisk_Support_seed.json</b>) to add the team, the lists and the open queries.</p><label class="drop" for="sf" style="display:block;cursor:pointer;padding:18px"><b>Choose the seed file</b></label><input id="sf" type="file" accept=".json" hidden><p class="hint">Signed in as ${esc(u.email)}. <a href="#" id="so">Sign out</a></p>`);
  $('#so').onclick=e=>{e.preventDefault();Store.signOut()};
- $('#sf').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=async()=>{try{const d=JSON.parse(r.result);if(d.kind!=='edubrisk-support-seed')throw new Error('This is not the EduBrisk Support seed file.');gate('<h1>Setting up…</h1><p class="mut">Adding '+d.team.length+' people and '+d.tickets.length+' tickets.</p>');await Store.seed(d);location.reload()}catch(err){toast(String(err.message||err));firstRun(u)}};r.readAsText(f)}}
+ $('#sf').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=async()=>{try{const d=JSON.parse(r.result);if(d.kind!=='edubrisk-support-seed')throw new Error('This is not the EduBrisk Support seed file.');gate('<h1>Setting up…</h1><p class="mut">Adding '+d.team.length+' people and '+d.tickets.length+' tickets.</p>');await Store.seed(d);location.reload()}catch(err){firstRun(u);toast('Setup failed: '+String(err.code||err.message||err)+(String(err.code||err).includes('permission')?' – publish firestore.rules in the Firebase console first.':''))}};r.readAsText(f)}}
 let started=false,rq=0;
 function soon(){clearTimeout(rq);rq=setTimeout(()=>{const a=document.activeElement;if(a&&$('#main').contains(a)&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)){a.addEventListener('blur',soon,{once:true});return}if(!document.querySelector('.ov'))render();else bar()},120)}
-function startData(){if(started)return;started=true;
+let loadErr='',loadT=0;
+function loading(){if(S.loaded.team&&S.loaded.settings&&S.loaded.tickets)return;const st=k=>S.loaded[k]?'✓':'…';
+ gate(`<h1>Opening…</h1><p class="mut" style="font-weight:800;margin-top:10px">Team ${st('team')} · Settings ${st('settings')} · Tickets ${st('tickets')}</p>${loadErr?`<div class="danger" style="margin-top:12px;text-align:left">${esc(loadErr)}</div>`:''}<p class="hint">Signed in as ${esc(S.auth.email)}. <a href="#" id="so">Sign out</a></p>`);
+ const so=$('#so');so&&(so.onclick=e=>{e.preventDefault();Store.signOut()})}
+function safe(name,fn){return x=>{try{fn(x)}catch(e){console.error(e);loadErr=`Could not read the ${name}: ${e.message}`;loading()}}}
+function startData(){if(started)return;started=true;loadErr='';loading();clearTimeout(loadT);
+ loadT=setTimeout(()=>{if(!(S.loaded.team&&S.loaded.settings&&S.loaded.tickets)){loadErr=loadErr||'Still waiting for the database after 15 seconds. Check your internet connection, turn off any ad or tracker blocker for this site (it can block firestore.googleapis.com), then reload. If it keeps happening, check that firestore.rules is published.';loading()}},15000);
  Store.subscribe({
-  team:L2=>{TEAM=L2.sort((a,b)=>a.name.localeCompare(b.name));const r=TEAM.find(p=>p.email===S.auth.email);if(!r||r.active===false){Store.signOut();signInScreen('Your access to EduBrisk Support has been removed. Ask an admin.');return}S.real=r;S.me=S.me&&S.me.email!==r.email?(TEAM.find(p=>p.email===S.me.email)||r):r;S.loaded.team=1;show()},
-  settings:x=>{applySettings(x);S.loaded.settings=1;show()},
-  tickets:L2=>{S.tickets=L2.map(norm);S.loaded.tickets=1;show()},
-  error:e=>{console.error(e);toast('Lost connection to the database: '+(e.code||e.message))}})}
-function show(){if(!(S.loaded.team&&S.loaded.settings&&S.loaded.tickets))return;$('#gate').hidden=true;$('#app').hidden=false;soon()}
+  team:safe('team list',L2=>{TEAM=L2.sort((a,b)=>String(a.name||a.email).localeCompare(String(b.name||b.email)));const r=TEAM.find(p=>p.email===S.auth.email);if(!r||r.active===false){Store.signOut();signInScreen('Your access to EduBrisk Support has been removed. Ask an admin.');return}S.real=r;S.me=S.me&&S.me.email!==r.email?(TEAM.find(p=>p.email===S.me.email)||r):r;S.loaded.team=1;show()}),
+  settings:safe('settings',x=>{applySettings(x);S.loaded.settings=1;show()}),
+  tickets:safe('tickets',L2=>{S.tickets=L2.map(norm);S.loaded.tickets=1;show()}),
+  error:e=>{console.error(e);if(!(S.loaded.team&&S.loaded.settings&&S.loaded.tickets)){loadErr='Firebase said: '+(e.code||e.message)+(String(e.code).includes('permission')?' – publish the latest firestore.rules in the Firebase console, then reload.':'');loading()}else toast('Lost connection to the database: '+(e.code||e.message))}})}
+function show(){if(!(S.loaded.team&&S.loaded.settings&&S.loaded.tickets)){loading();return}clearTimeout(loadT);$('#gate').hidden=true;$('#app').hidden=false;soon()}
 function boot(){Store.onUser(async u=>{started=false;S.loaded={team:0,settings:0,tickets:0};S.me=S.real=null;
  if(!u){signInScreen();return}
  if(!u.verified){signInScreen('That Google account is not verified.');return}
  S.auth=u;gate('<h1>Opening…</h1>');
- let me=null;try{me=await Store.me(u.email)}catch(e){me=null}
+ let me=null;try{me=await Store.me(u.email)}catch(e){console.error(e);gate(`<h1>Can't reach the database</h1><p class="mut" style="font-weight:700;margin:10px 0 16px">Firebase said: <b>${esc(e.code||e.message||e)}</b>.</p><p class="mut sm" style="text-align:left">Check in the Firebase console (project whatsapptracker-5f032) that <b>Firestore Database</b> has been created and the <b>Rules</b> from <code>firestore.rules</code> are published. Then reload this page.</p><p class="hint">Signed in as ${esc(u.email)}. <a href="#" id="so">Sign out</a></p>`);$('#so').onclick=ev=>{ev.preventDefault();Store.signOut()};return}
  if(!me){if(BOOT.includes(u.email)){let any=null;try{any=await Store.me(BOOT.find(b=>b!==u.email))}catch(e){}if(!any){firstRun(u);return}}
   Store.signOut();signInScreen(`${esc(u.email)} is not on the support team list. Ask Alvin or Arwa to add you in Setup.`);return}
  if(me.active===false){Store.signOut();signInScreen('Your access has been turned off. Ask an admin.');return}
